@@ -441,6 +441,7 @@ final class BarController: ObservableObject {
         if found != problem {
             debugLog("order problem: \(found ?? "none") (edge \(e), pad \(p), arrow \(a))")
             problem = found
+            restartAutoHide()       // auto-hide waits while there is a problem, resumes after
         }
         if severalWidths, let g = settledFrame(gap, length: 0) {
             let glued = g.minX >= e.maxX - 1 && g.minX - e.maxX <= 3
@@ -522,6 +523,7 @@ final class BarController: ObservableObject {
     private func checkHidden(padFrame: CGRect?) {
         let arrowShown = isOnScreen(arrow)
         if padFrame != nil {
+            hiddenPadChecks = 0
             if let tried = triedPadLength, let padRight {
                 // Visible again at 1 pt: the longer pad didn't fit beside this app's menus.
                 // It must start further right here (learned for this session).
@@ -539,9 +541,7 @@ final class BarController: ObservableObject {
                     lostArrowChecks = 0
                     debugLog("‹ hidden while the pad shows: showing everything")
                     problem = "‹ is left of │. Hold ⌘ and drag ‹ to the right of │."
-                    mode = .expanded
-                    updateArrowGlyph()
-                    apply()
+                    showForCheck()
                     showPanel()
                 }
                 return
@@ -550,8 +550,12 @@ final class BarController: ObservableObject {
             if abs((padRight ?? -1) - fittedPadRight) > 1 { refit(force: true); return }
             refit()
         } else if !isOnScreen(pad), Date() > quietUntil {
-            // The pad doesn't show. It may not fit beside this app's menus: a 1 pt pad
-            // always does, so try that first.
+            // The pad doesn't show. Both ‹ and the pad gone for one read can be the whole bar
+            // out of sight for a moment (seen in the log: both vanished at once, the 1 pt test
+            // ran 0.2 s later and showed the icons for nothing), so wait for a second read.
+            hiddenPadChecks += 1
+            if !arrowShown, hiddenPadChecks < 2 { return }
+            // It may not fit beside this app's menus: a 1 pt pad always does, so try that.
             if padLength > 1 {
                 triedPadLength = padLength
                 padLength = 1
@@ -563,10 +567,23 @@ final class BarController: ObservableObject {
             // Even at 1 pt: the pad is left of │. Show everything; the order check says
             // what to drag.
             debugLog("pad hidden even at 1 pt: showing everything to check the order")
-            mode = .expanded
-            updateArrowGlyph()
-            apply()
+            hiddenPadChecks = 0
+            showForCheck()
+        } else {
+            hiddenPadChecks = 0
         }
+    }
+
+    private var hiddenPadChecks = 0
+
+    /// Shows the icons because something is out of order (not asked by the user). Goes
+    /// through the same steps as a click, so auto-hide starts too: if the order turns out
+    /// fine (or once it is fixed), the icons hide again by themselves.
+    private func showForCheck() {
+        mode = .expanded
+        updateArrowGlyph()
+        apply()
+        restartAutoHide()
     }
 
     /// Follows the pad's window as it moves (icons right of it changed), once it is placed.
